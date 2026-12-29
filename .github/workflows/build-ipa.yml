@@ -1,0 +1,116 @@
+name: Build Unsigned IPA
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select latest Xcode
+        run: |
+          echo "Available Xcode installations:"
+          ls -d /Applications/Xcode*.app
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Vela.xcodeproj
+        run: |
+          xcodegen generate --spec project.yml
+          ls -la Vela.xcodeproj
+
+      - name: Verify Swift compilation & Archive (Unsigned iOS Device)
+        run: |
+          set -euo pipefail
+          xcodebuild archive \
+            -project Vela.xcodeproj \
+            -scheme Vela \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/Vela.xcarchive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            ONLY_ACTIVE_ARCH=NO
+
+      - name: Package Unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="build/Vela.xcarchive/Products/Applications/Vela.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: $APP_PATH not found"
+            exit 1
+          fi
+          rm -rf build/Payload build/Vela-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/Vela.app
+          cd build
+          zip -qry Vela-unsigned.ipa Payload
+          ls -lh Vela-unsigned.ipa
+          cd ..
+
+      - name: Package Source Code ZIP
+        run: |
+          set -euo pipefail
+          zip -qry build/Vela-source.zip \
+            project.yml \
+            Vela.xcodeproj \
+            Vela \
+            VelaShareExtension \
+            Config \
+            README.md \
+            LICENSE \
+            .github \
+            -x "*.DS_Store"
+          ls -lh build/Vela-source.zip
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vela-unsigned-ipa
+          path: build/Vela-unsigned.ipa
+          retention-days: 90
+
+      - name: Upload Source ZIP Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vela-source-zip
+          path: build/Vela-source.zip
+          retention-days: 90
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.0' }}
+          name: "Vela ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.0' }}"
+          body: |
+            ### Vela — Native SwiftUI iOS YouTube Client (iOS 16+, iPhone & iPad)
+
+            - **Vela-unsigned.ipa**: Ready to sign & install with **AltStore**, **SideStore**, **LiveContainer**, **eSign**, or **Xcode**.
+            - **Vela-source.zip**: Complete Xcode project (`Vela.xcodeproj` + `project.yml`) and full Swift source code.
+
+            See the [README](https://github.com/${{ github.repository }}#sideloading-guide) for full installation instructions.
+          files: |
+            build/Vela-unsigned.ipa
+            build/Vela-source.zip
+          draft: false
+          prerelease: false

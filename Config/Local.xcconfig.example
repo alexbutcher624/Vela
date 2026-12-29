@@ -1,0 +1,5 @@
+// Copy this file to Local.xcconfig to customize your bundle ID or team for Xcode builds.
+PRODUCT_BUNDLE_IDENTIFIER = com.vela.player
+DEVELOPMENT_TEAM =
+MARKETING_VERSION = 1.0.0
+CURRENT_PROJECT_VERSION = 1
