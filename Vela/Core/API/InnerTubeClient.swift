@@ -243,7 +243,8 @@ public final class InnerTubeClient {
 
     public func fetchComments(continuation: String) async throws -> (comments: [CommentItem], nextContinuation: String?) {
         let json = try await post(endpoint: "next", profile: .web, payload: ["continuation": continuation])
-        return InnerTubeParser.parseComments(from: json)
+        let parsed = InnerTubeParser.parseComments(from: json)
+        return (comments: parsed.comments, nextContinuation: parsed.continuation)
     }
 
     // MARK: - Channel & Playlist
@@ -275,7 +276,7 @@ public final class InnerTubeClient {
             func extract(_ tag: String) -> String? {
                 guard let start = entry.range(of: "<\(tag)>"),
                       let end = entry.range(of: "</\(tag)>", range: start.upperBound..<entry.endIndex) else { return nil }
-                return String(entry[start.upperBound..<end])
+                return String(entry[start.upperBound..<end.lowerBound])
                     .replacingOccurrences(of: "&amp;", with: "&")
                     .replacingOccurrences(of: "&quot;", with: "\"")
                     .replacingOccurrences(of: "&#39;", with: "'")
