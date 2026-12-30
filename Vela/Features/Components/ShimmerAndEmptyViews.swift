@@ -110,18 +110,19 @@ public struct BrandWordmark: View {
     @Environment(\.velaTheme) private var theme
 
     public var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(theme.accentGradient)
-                    .frame(width: 26, height: 26)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(theme.accentColor)
+                    .frame(width: 28, height: 20)
                 Image(systemName: "play.fill")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: 10, weight: .bold))
                     .foregroundColor(.white)
-                    .offset(x: 1)
+                    .offset(x: 0.8)
             }
             Text("Vela")
-                .font(.system(size: 21, weight: .bold, design: .rounded))
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .tracking(-0.5)
                 .foregroundColor(theme.textPrimary)
         }
     }

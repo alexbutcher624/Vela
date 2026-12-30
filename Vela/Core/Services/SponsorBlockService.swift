@@ -4,8 +4,8 @@ public final class SponsorBlockService {
     public static let shared = SponsorBlockService()
     private let http = HTTPClient.shared
     private let cacheDir: URL
+    private let lock = NSLock()
     private var memoryCache: [String: [SponsorSegment]] = [:]
-    private let queue = DispatchQueue(label: "com.vela.sponsorblock.cache", attributes: .concurrent)
 
     private init() {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
@@ -15,7 +15,10 @@ public final class SponsorBlockService {
 
     public func fetchSegments(for videoId: String) async -> [SponsorSegment] {
         guard AppSettings.shared.sponsorBlockEnabled else { return [] }
-        if let cached = memoryCache[videoId] { return cached }
+        lock.lock()
+        let mem = memoryCache[videoId]
+        lock.unlock()
+        if let mem = mem { return mem }
 
         let fileURL = cacheDir.appendingPathComponent("\(videoId).json")
         if let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
@@ -23,15 +26,21 @@ public final class SponsorBlockService {
            Date().timeIntervalSince(mod) < 43_200,
            let data = try? Data(contentsOf: fileURL),
            let decoded = try? JSONDecoder().decode([SponsorSegment].self, from: data) {
-            queue.async(flags: .barrier) { self.memoryCache[videoId] = decoded }
+            lock.lock()
+            memoryCache[videoId] = decoded
+            lock.unlock()
             return decoded
         }
+
+        let base = AppSettings.shared.sponsorBlockServerURL
+            .trimmingCharacters(in: CharacterSet(charactersIn: " /"))
+        let server = base.isEmpty ? "https://sponsor.ajay.app" : base
 
         let categories = SponsorCategory.allCases.map(\.rawValue)
         guard let catJSON = try? JSONSerialization.data(withJSONObject: categories),
               let catStr = String(data: catJSON, encoding: .utf8),
               let encodedCats = catStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://sponsor.ajay.app/api/skipSegments?videoID=\(videoId)&categories=\(encodedCats)&actionTypes=%5B%22skip%22,%22poi%22%5D") else {
+              let url = URL(string: "\(server)/api/skipSegments?videoID=\(videoId)&categories=\(encodedCats)&actionTypes=%5B%22skip%22,%22poi%22%5D") else {
             return []
         }
 
@@ -53,15 +62,21 @@ public final class SponsorBlockService {
                 try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
                 try? encoded.write(to: fileURL, options: .atomic)
             }
-            queue.async(flags: .barrier) { self.memoryCache[videoId] = segments }
+            lock.lock()
+            memoryCache[videoId] = segments
+            lock.unlock()
+            DebugLogger.shared.log("SponsorBlock", "Loaded \(segments.count) segments for \(videoId)")
             return segments
         } catch {
+            // 404 simply means no crowdsourced segments for this video yet
             return []
         }
     }
 
     public func clearCache() {
-        queue.async(flags: .barrier) { self.memoryCache.removeAll() }
+        lock.lock()
+        memoryCache.removeAll()
+        lock.unlock()
         try? FileManager.default.removeItem(at: cacheDir)
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
     }

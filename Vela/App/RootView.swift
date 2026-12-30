@@ -11,11 +11,10 @@ public struct RootView: View {
         VelaTheme(mode: settings.themeMode, accent: settings.accentTheme, systemScheme: systemScheme)
     }
 
-    private var visibleTabs: [VelaTab] {
+    private var iPadSidebarTabs: [VelaTab] {
         var tabs: [VelaTab] = [.home]
         if !settings.hideShorts { tabs.append(.shorts) }
-        tabs.append(contentsOf: [.subscriptions, .search, .library])
-        if sizeClass == .regular { tabs.append(.settings) }
+        tabs.append(contentsOf: [.subscriptions, .search, .you, .settings])
         return tabs
     }
 
@@ -29,16 +28,15 @@ public struct RootView: View {
                 }
             }
 
-            // Floating Mini Player above tab bar
+            // Authentic YouTube Docked Mini Player flush above bottom tab bar
             if playback.currentVideo != nil && !playback.isWatchPresented {
                 MiniPlayerView()
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, sizeClass == .regular ? 18 : 56)
+                    .padding(.bottom, sizeClass == .regular ? 0 : 49)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(20)
             }
 
-            // Global Watch View overlay
+            // Full Watch View overlay
             if playback.isWatchPresented {
                 WatchView()
                     .transition(.move(edge: .bottom))
@@ -49,8 +47,8 @@ public struct RootView: View {
             VStack(spacing: 8) {
                 if let clipID = appState.clipboardVideoPromptID {
                     ToastOverlay(
-                        message: "YouTube link detected in clipboard",
-                        actionTitle: "Play",
+                        message: "YouTube link copied",
+                        actionTitle: "Watch",
                         action: {
                             appState.clipboardVideoPromptID = nil
                             playback.playVideoID(clipID)
@@ -69,46 +67,54 @@ public struct RootView: View {
                 }
                 Spacer()
             }
-            .padding(.top, 10)
+            .padding(.top, 8)
             .zIndex(40)
         }
         .background(theme.background.ignoresSafeArea())
-        .tint(theme.accentColor)
+        .tint(theme.textPrimary)
         .environment(\.velaTheme, theme)
-        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: playback.isWatchPresented)
-        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: playback.toastMessage != nil)
-        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: appState.clipboardVideoPromptID != nil)
+        .sheet(isPresented: $appState.isSearchPresented) {
+            NavigationStack {
+                SearchView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") { appState.isSearchPresented = false }
+                        }
+                    }
+            }
+            .environment(\.velaTheme, theme)
+        }
+        .animation(.spring(response: 0.30, dampingFraction: 0.88), value: playback.isWatchPresented)
+        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: playback.toastMessage != nil)
     }
 
     private var iPhoneLayout: some View {
         TabView(selection: $appState.selectedTab) {
             NavigationStack { HomeView() }
-                .tabItem { Label("Home", systemImage: "flame.fill") }
+                .tabItem { Label("Home", systemImage: "house.fill") }
                 .tag(VelaTab.home)
 
             if !settings.hideShorts {
                 ShortsView()
-                    .tabItem { Label("Shorts", systemImage: "bolt.fill") }
+                    .tabItem { Label("Shorts", systemImage: "play.square.stack.fill") }
                     .tag(VelaTab.shorts)
             }
 
             NavigationStack { SubscriptionsView() }
-                .tabItem { Label("Subs", systemImage: "rectangle.stack.fill") }
+                .tabItem { Label("Subs", systemImage: "rectangle.stack.badge.play.fill") }
                 .tag(VelaTab.subscriptions)
 
-            NavigationStack { SearchView() }
-                .tabItem { Label("Search", systemImage: "magnifyingglass") }
-                .tag(VelaTab.search)
-
             NavigationStack { LibraryView() }
-                .tabItem { Label("Library", systemImage: "books.vertical.fill") }
-                .tag(VelaTab.library)
+                .tabItem { Label("You", systemImage: "person.crop.circle.fill") }
+                .tag(VelaTab.you)
         }
+        .toolbarBackground(theme.background, for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
     }
 
     private var iPadLayout: some View {
         NavigationSplitView {
-            List(visibleTabs, selection: Binding(
+            List(iPadSidebarTabs, selection: Binding(
                 get: { appState.selectedTab },
                 set: { if let v = $0 { appState.selectedTab = v } }
             )) { tab in
@@ -117,7 +123,7 @@ public struct RootView: View {
                     .font(.body.weight(.medium))
             }
             .listStyle(.sidebar)
-            .navigationTitle("Vela")
+            .navigationTitle("")
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     BrandWordmark()
@@ -130,7 +136,7 @@ public struct RootView: View {
                 case .shorts: ShortsView()
                 case .subscriptions: SubscriptionsView()
                 case .search: SearchView()
-                case .library: LibraryView()
+                case .you: LibraryView()
                 case .settings: SettingsView()
                 }
             }

@@ -6,11 +6,20 @@ import AVKit
 import MediaPlayer
 import UIKit
 
+public enum ActivePlaybackEngine: String {
+    case nativeAVPlayer = "AVPlayer"
+    case webEmbed = "Ad-Free Web"
+    case offline = "Offline"
+}
+
 public final class PlaybackManager: NSObject, ObservableObject {
     public static let shared = PlaybackManager()
 
-    // Core player
+    // Dual engines
     public let player = AVPlayer()
+    public let webEmbedController = WebEmbedController()
+    @Published public var activeEngine: ActivePlaybackEngine = .nativeAVPlayer
+    @Published public var activeUserAgent: String = InnerTubeClientProfile.ios.userAgent
 
     // Presentation state
     @Published public var currentVideo: VideoItem?
@@ -21,6 +30,7 @@ public final class PlaybackManager: NSObject, ObservableObject {
 
     // Playback state
     @Published public var isPlaying: Bool = false
+    @Published public var isMuted: Bool = false
     @Published public var currentTime: Double = 0
     @Published public var duration: Double = 0
     @Published public var bufferedTime: Double = 0
@@ -30,6 +40,7 @@ public final class PlaybackManager: NSObject, ObservableObject {
     @Published public var isFullscreen: Bool = false
     @Published public var zoomToFill: Bool = false
     @Published public var isPiPActive: Bool = false
+    @Published public var isTemp2xSpeed: Bool = false
 
     // Formats & quality
     @Published public var availableFormats: [StreamFormat] = []
@@ -46,6 +57,10 @@ public final class PlaybackManager: NSObject, ObservableObject {
     @Published public var captionCues: [CaptionCue] = []
     @Published public var currentCaptionText: String = ""
 
+    // Top comment preview (like official YouTube watch page)
+    @Published public var topCommentPreview: CommentItem?
+    @Published public var cachedComments: [CommentItem] = []
+
     // Queue & Sleep Timer
     @Published public var queue: [PlaybackQueueItem] = []
     @Published public var sleepTimerRemaining: Double?
@@ -55,11 +70,13 @@ public final class PlaybackManager: NSObject, ObservableObject {
 
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var statusObservation: NSKeyValueObservation?
     private var sleepTimer: Timer?
     private var skippedSegmentIDs = Set<String>()
     private var lastHistorySaveTime: Date = .distantPast
     private weak var pipController: AVPictureInPictureController?
     private var loadTask: Task<Void, Never>?
+    private var savedRateBefore2x: Double = 1.0
 
     private override init() {
         super.init()
@@ -71,7 +88,7 @@ public final class PlaybackManager: NSObject, ObservableObject {
         observePlayer()
     }
 
-    // MARK: - Audio Session & Background Playback
+    // MARK: - Audio Session & PiP
 
     private func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
@@ -79,7 +96,6 @@ public final class PlaybackManager: NSObject, ObservableObject {
             try session.setCategory(.playback, mode: .moviePlayback, policy: .longFormVideo, options: [])
             try session.setActive(true)
         } catch {
-            // Audio session fallback
             try? session.setCategory(.playback, mode: .default)
         }
     }
@@ -93,21 +109,26 @@ public final class PlaybackManager: NSObject, ObservableObject {
     }
 
     public func togglePiP() {
-        guard let pip = pipController, AVPictureInPictureController.isPictureInPictureSupported() else {
-            showToast("PiP unavailable in audio-only mode")
+        guard activeEngine != .webEmbed else {
+            showToast("PiP requires native AVPlayer stream")
             return
         }
-        if pip.isPictureInPictureActive {
-            pip.stopPictureInPicture()
-        } else {
-            pip.startPictureInPicture()
+        guard let pip = pipController, AVPictureInPictureController.isPictureInPictureSupported() else {
+            showToast("PiP unavailable right now")
+            return
         }
+        if pip.isPictureInPictureActive { pip.stopPictureInPicture() }
+        else { pip.startPictureInPicture() }
     }
 
     // MARK: - Play Video / Queue
 
     public func play(video: VideoItem, expand: Bool = true) {
         loadTask?.cancel()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        webEmbedController.stop()
+
         currentVideo = video
         currentDetail = nil
         streamError = nil
@@ -120,16 +141,29 @@ public final class PlaybackManager: NSObject, ObservableObject {
         selectedCaptionTrack = nil
         captionCues = []
         currentCaptionText = ""
+        topCommentPreview = nil
+        cachedComments = []
+        currentTime = 0
+        duration = video.durationSeconds
+        bufferedTime = 0
         skippedSegmentIDs.removeAll()
         if expand { isWatchPresented = true }
 
-        // Check offline download first!
+        // 1. Check Offline Download first!
         if let offline = DownloadManager.shared.completedDownload(for: video.id),
            let offlineDetail = DownloadManager.shared.asVideoDetail(for: offline) {
             isLoadingStream = false
+            activeEngine = .offline
             applyDetail(offlineDetail, resumeFrom: LibraryStore.shared.resumePosition(for: video.id))
             showToast("Playing offline copy")
             return
+        }
+
+        // 2. If user forced Web Embed mode, start playing IMMEDIATELY while metadata loads!
+        if AppSettings.shared.playbackEngineMode == .webEmbedOnly {
+            activeEngine = .webEmbed
+            activeQualityLabel = "HD Web"
+            isLoadingStream = false
         }
 
         loadTask = Task { [weak self] in
@@ -138,16 +172,19 @@ public final class PlaybackManager: NSObject, ObservableObject {
                 let detail = try await InnerTubeClient.shared.fetchVideoDetail(videoId: video.id)
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
-                    self.isLoadingStream = false
                     self.applyDetail(detail, resumeFrom: LibraryStore.shared.resumePosition(for: video.id))
                 }
 
-                // Parallel fetch enhancements
+                // Parallel fetch SponsorBlock, RYD, DeArrow, and top comment preview!
                 async let sb = SponsorBlockService.shared.fetchSegments(for: video.id)
                 async let ryd = DislikeService.shared.fetchVotes(for: video.id)
                 async let deArrow = DeArrowService.shared.fetchBranding(for: video.id)
+                async let commentsTask: (comments: [CommentItem], nextContinuation: String?)? = {
+                    guard let tok = detail.commentsContinuation else { return nil }
+                    return try? await InnerTubeClient.shared.fetchComments(continuation: tok)
+                }()
 
-                let (segments, votes, branding) = await (sb, ryd, deArrow)
+                let (segments, votes, branding, commentsRes) = await (sb, ryd, deArrow, commentsTask)
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     self.sponsorSegments = segments
@@ -156,13 +193,21 @@ public final class PlaybackManager: NSObject, ObservableObject {
                         self.currentDetail?.title = betterTitle
                         self.currentVideo?.title = betterTitle
                     }
+                    if let list = commentsRes?.comments, !list.isEmpty {
+                        self.cachedComments = list
+                        self.topCommentPreview = list.first
+                    }
                     self.updateNowPlaying()
                 }
             } catch {
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
+                    // NEVER leave the user with a broken dead screen — fall back to Ad-Free Web Embed!
+                    DebugLogger.shared.log("Playback", "Direct resolve threw \(error.localizedDescription) -> WebEmbed fallback", isError: true)
+                    self.activeEngine = .webEmbed
+                    self.activeQualityLabel = "Auto Web"
                     self.isLoadingStream = false
-                    self.streamError = error.localizedDescription
+                    self.streamError = nil
                 }
             }
         }
@@ -174,8 +219,7 @@ public final class PlaybackManager: NSObject, ObservableObject {
 
     public func playAll(_ videos: [VideoItem], startIndex: Int = 0) {
         guard !videos.isEmpty, videos.indices.contains(startIndex) else { return }
-        let remaining = videos.dropFirst(startIndex + 1).map { PlaybackQueueItem(video: $0) }
-        queue = Array(remaining)
+        queue = Array(videos.dropFirst(startIndex + 1).map { PlaybackQueueItem(video: $0) })
         play(video: videos[startIndex], expand: true)
     }
 
@@ -183,24 +227,16 @@ public final class PlaybackManager: NSObject, ObservableObject {
         let item = PlaybackQueueItem(video: video)
         if playNext {
             queue.insert(item, at: 0)
-            showToast("Added to play next")
+            showToast("Playing next")
         } else {
             queue.append(item)
             showToast("Added to queue")
         }
     }
 
-    public func removeFromQueue(id: String) {
-        queue.removeAll { $0.id == id }
-    }
-
-    public func moveQueue(fromOffsets: IndexSet, toOffset: Int) {
-        queue.move(fromOffsets: fromOffsets, toOffset: toOffset)
-    }
-
-    public func clearQueue() {
-        queue.removeAll()
-    }
+    public func removeFromQueue(id: String) { queue.removeAll { $0.id == id } }
+    public func moveQueue(fromOffsets: IndexSet, toOffset: Int) { queue.move(fromOffsets: fromOffsets, toOffset: toOffset) }
+    public func clearQueue() { queue.removeAll() }
 
     public func playNext() {
         if let next = queue.first {
@@ -215,6 +251,7 @@ public final class PlaybackManager: NSObject, ObservableObject {
         saveProgressNow()
         player.pause()
         player.replaceCurrentItem(with: nil)
+        webEmbedController.stop()
         currentVideo = nil
         currentDetail = nil
         isWatchPresented = false
@@ -224,21 +261,37 @@ public final class PlaybackManager: NSObject, ObservableObject {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
-    // MARK: - Stream Selection & Quality Switching
+    // MARK: - Stream Selection & Dual Engine Switching
 
     private func applyDetail(_ detail: VideoDetail, resumeFrom: Double) {
         currentDetail = detail
         currentVideo = detail.asVideoItem
-        duration = detail.durationSeconds
+        if detail.durationSeconds > 0 { duration = detail.durationSeconds }
         availableFormats = detail.formats.filter { $0.isMP4Compatible }
         captionTracks = detail.captionTracks
 
         LibraryStore.shared.recordWatch(video: detail.asVideoItem, progressSeconds: resumeFrom, durationSeconds: detail.durationSeconds)
 
-        if AppSettings.shared.defaultAudioOnly {
+        // Match exact User-Agent for the InnerTube client profile that resolved these stream URLs!
+        let profile = InnerTubeClientProfile.profile(named: detail.sourceClient)
+        activeUserAgent = profile.userAgent
+
+        if AppSettings.shared.defaultAudioOnly && detail.sourceClient != "WEB_EMBED" {
             isAudioOnly = true
         }
 
+        // If no direct playable stream exists (or user forced web embed), engage seamless Ad-Free Web Embed!
+        let hasDirectPlayable = detail.hlsManifestURL != nil || detail.formats.contains { $0.isMP4Compatible && ($0.isMuxed || $0.isHLSVariant || $0.isAudioOnly) }
+        if detail.sourceClient == "WEB_EMBED" || AppSettings.shared.playbackEngineMode == .webEmbedOnly || !hasDirectPlayable {
+            activeEngine = .webEmbed
+            activeQualityLabel = "Auto Web"
+            isLoadingStream = false
+            isPlaying = true
+            updateNowPlaying()
+            return
+        }
+
+        activeEngine = detail.sourceClient == "OFFLINE" ? .offline : .nativeAVPlayer
         let targetPreset = isAudioOnly ? .audioOnly : NetworkMonitor.shared.preferredQualityPreset
         selectInitialStream(from: detail, preset: targetPreset, startAt: resumeFrom)
 
@@ -254,60 +307,76 @@ public final class PlaybackManager: NSObject, ObservableObject {
     private func selectInitialStream(from detail: VideoDetail, preset: QualityPreset, startAt: Double) {
         if preset == .audioOnly || isAudioOnly {
             if let audio = bestAudioFormat(from: detail.formats) {
-                startPlayback(url: audio.url, format: audio, label: "Audio Only", startAt: startAt)
+                startNativePlayback(url: audio.url, format: audio, label: "Audio Only", startAt: startAt)
                 return
             }
         }
 
-        // 1. Prefer HLS variant matching user's Wi-Fi/Cellular preset
         let hlsVariants = detail.formats.filter { $0.isHLSVariant }.sorted { $0.height > $1.height }
         if !hlsVariants.isEmpty {
             let chosen = hlsVariants.first(where: { $0.height <= preset.maxHeight }) ?? hlsVariants.last!
-            startPlayback(url: chosen.url, format: chosen, label: preset == .auto ? "Auto (\(chosen.qualityLabel))" : chosen.qualityLabel, startAt: startAt)
+            startNativePlayback(url: chosen.url, format: chosen, label: preset == .auto ? "Auto (\(chosen.qualityLabel))" : chosen.qualityLabel, startAt: startAt)
             return
         }
 
-        // 2. Native HLS master manifest
         if let hls = detail.hlsManifestURL {
-            startPlayback(url: hls, format: nil, label: "Auto HLS", startAt: startAt)
+            startNativePlayback(url: hls, format: nil, label: "Auto HLS", startAt: startAt)
             return
         }
 
-        // 3. Progressive MP4 muxed stream
         let muxed = detail.formats.filter { $0.isMuxed && $0.isMP4Compatible }.sorted { $0.height > $1.height }
         if let chosen = muxed.first(where: { $0.height <= preset.maxHeight }) ?? muxed.first {
-            startPlayback(url: chosen.url, format: chosen, label: chosen.qualityLabel.isEmpty ? "MP4" : chosen.qualityLabel, startAt: startAt)
+            startNativePlayback(url: chosen.url, format: chosen, label: chosen.qualityLabel.isEmpty ? "MP4" : chosen.qualityLabel, startAt: startAt)
             return
         }
 
-        // 4. Fallback audio stream if no muxed video
         if let audio = bestAudioFormat(from: detail.formats) {
-            startPlayback(url: audio.url, format: audio, label: "Audio", startAt: startAt)
+            startNativePlayback(url: audio.url, format: audio, label: "Audio", startAt: startAt)
             return
         }
 
-        streamError = "No compatible AVPlayer stream was found for this video."
+        // Seamless fallback to Ad-Free Web Embed
+        activeEngine = .webEmbed
+        activeQualityLabel = "Auto Web"
+        isLoadingStream = false
+    }
+
+    public func switchToWebEmbedFallback(reason: String) {
+        guard activeEngine != .webEmbed else { return }
+        DebugLogger.shared.log("Playback", "Switching to WebEmbed fallback: \(reason)")
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        activeEngine = .webEmbed
+        activeQualityLabel = "Auto Web"
+        isLoadingStream = false
+        streamError = nil
     }
 
     public func switchQuality(to format: StreamFormat) {
         let resume = currentTime
         isAudioOnly = format.isAudioOnly
-        startPlayback(url: format.url, format: format, label: format.displayName, startAt: resume)
+        activeEngine = .nativeAVPlayer
+        startNativePlayback(url: format.url, format: format, label: format.displayName, startAt: resume)
         showToast("Quality: \(format.displayName)")
     }
 
     public func toggleAudioOnly() {
         guard let detail = currentDetail else { return }
+        if activeEngine == .webEmbed {
+            isAudioOnly.toggle()
+            showToast(isAudioOnly ? "Audio view enabled" : "Video view enabled")
+            return
+        }
         let resume = currentTime
         isAudioOnly.toggle()
         if isAudioOnly {
             if let audio = bestAudioFormat(from: detail.formats) {
-                startPlayback(url: audio.url, format: audio, label: "Audio Only", startAt: resume)
+                startNativePlayback(url: audio.url, format: audio, label: "Audio Only", startAt: resume)
             }
-            showToast("Audio-Only Mode On")
+            showToast("Audio-Only Mode")
         } else {
             selectInitialStream(from: detail, preset: NetworkMonitor.shared.preferredQualityPreset, startAt: resume)
-            showToast("Video Mode On")
+            showToast("Video Mode")
         }
     }
 
@@ -318,19 +387,42 @@ public final class PlaybackManager: NSObject, ObservableObject {
             .first
     }
 
-    private func startPlayback(url: URL, format: StreamFormat?, label: String, startAt: Double) {
+    private func startNativePlayback(url: URL, format: StreamFormat?, label: String, startAt: Double) {
         configureAudioSession()
         selectedFormat = format
         activeQualityLabel = label
-        let asset = AVURLAsset(url: url, options: [
-            "AVURLAssetHTTPHeaderFieldsKey": [
-                "User-Agent": InnerTubeClientProfile.ios.userAgent
-            ]
-        ])
+        isLoadingStream = true
+        let asset: AVURLAsset
+        if url.isFileURL {
+            asset = AVURLAsset(url: url)
+        } else {
+            asset = AVURLAsset(url: url, options: [
+                "AVURLAssetHTTPHeaderFieldsKey": [
+                    "User-Agent": activeUserAgent
+                ]
+            ])
+        }
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = 20
         item.audioTimePitchAlgorithm = .spectral
+
+        // Auto-fallback if AVPlayerItem ever fails (e.g. expired URL or 403 mid-flight)!
+        statusObservation?.invalidate()
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] avItem, _ in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if avItem.status == .readyToPlay {
+                    self.isLoadingStream = false
+                } else if avItem.status == .failed {
+                    let msg = avItem.error?.localizedDescription ?? "AVPlayer failed"
+                    DebugLogger.shared.log("AVPlayer", msg, isError: true)
+                    self.switchToWebEmbedFallback(reason: msg)
+                }
+            }
+        }
+
         player.replaceCurrentItem(with: item)
+        player.isMuted = isMuted
         if startAt > 2 {
             let cm = CMTime(seconds: startAt, preferredTimescale: 600)
             player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -341,28 +433,80 @@ public final class PlaybackManager: NSObject, ObservableObject {
         updateNowPlaying()
     }
 
+    // MARK: - Web Embed Callbacks
+
+    public func handleWebEmbedTick(time: Double, duration: Double, bufferedFraction: Double, state: Int) {
+        if time.isFinite && time >= 0 { currentTime = time }
+        if duration.isFinite && duration > 0 {
+            self.duration = duration
+            self.bufferedTime = duration * max(0, min(1, bufferedFraction))
+        }
+        if state == 1 { isPlaying = true; isLoadingStream = false }
+        else if state == 2 { isPlaying = false }
+        else if state == 3 { isLoadingStream = true }
+        evaluateSponsorBlock(at: currentTime)
+        updateCaptionCue(at: currentTime)
+        if Date().timeIntervalSince(lastHistorySaveTime) > 8, currentTime > 3 {
+            saveProgressNow()
+        }
+    }
+
+    public func handleWebEmbedError(code: Int) {
+        streamError = "This video restricts embedded playback (code \(code))."
+        isLoadingStream = false
+    }
+
+    public func handlePlaybackEnded() {
+        if isLooping {
+            seek(to: 0)
+            if activeEngine == .webEmbed { webEmbedController.play() }
+            else { player.play(); player.rate = Float(playbackRate) }
+            isPlaying = true
+        } else if AppSettings.shared.autoplayNext {
+            playNext()
+        } else {
+            isPlaying = false
+        }
+    }
+
     // MARK: - Transport Controls
 
     public func togglePlayPause() {
-        if player.rate > 0 {
-            player.pause()
-            isPlaying = false
+        if activeEngine == .webEmbed {
+            if isPlaying { webEmbedController.pause(); isPlaying = false }
+            else { webEmbedController.play(); isPlaying = true }
         } else {
-            configureAudioSession()
-            player.play()
-            player.rate = Float(playbackRate)
-            isPlaying = true
+            if player.rate > 0 {
+                player.pause()
+                isPlaying = false
+            } else {
+                configureAudioSession()
+                player.play()
+                player.rate = Float(playbackRate)
+                isPlaying = true
+            }
         }
         updateNowPlaying()
     }
 
+    public func toggleMute() {
+        isMuted.toggle()
+        player.isMuted = isMuted
+        webEmbedController.setMuted(isMuted)
+        showToast(isMuted ? "Muted" : "Unmuted")
+    }
+
     public func seek(to seconds: Double) {
         let clamped = max(0, min(seconds, duration > 0 ? duration : seconds))
-        let cm = CMTime(seconds: clamped, preferredTimescale: 600)
-        player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            self?.updateNowPlaying()
-        }
         currentTime = clamped
+        if activeEngine == .webEmbed {
+            webEmbedController.seek(to: clamped)
+        } else {
+            let cm = CMTime(seconds: clamped, preferredTimescale: 600)
+            player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                self?.updateNowPlaying()
+            }
+        }
     }
 
     public func skip(by delta: Double) {
@@ -370,11 +514,26 @@ public final class PlaybackManager: NSObject, ObservableObject {
     }
 
     public func setSpeed(_ rate: Double) {
-        playbackRate = max(0.25, min(rate, 4.0))
-        if isPlaying {
+        playbackRate = max(0.25, min(rate, 5.0))
+        if activeEngine == .webEmbed {
+            webEmbedController.setRate(min(playbackRate, 2.0)) // YouTube IFrame API caps at 2.0x
+        } else if isPlaying {
             player.rate = Float(playbackRate)
         }
         updateNowPlaying()
+    }
+
+    public func beginHold2xSpeed() {
+        guard AppSettings.shared.holdFor2xSpeed, !isTemp2xSpeed else { return }
+        savedRateBefore2x = playbackRate
+        isTemp2xSpeed = true
+        setSpeed(2.0)
+    }
+
+    public func endHold2xSpeed() {
+        guard isTemp2xSpeed else { return }
+        isTemp2xSpeed = false
+        setSpeed(savedRateBefore2x)
     }
 
     // MARK: - Captions
@@ -397,9 +556,7 @@ public final class PlaybackManager: NSObject, ObservableObject {
                     self.updateCaptionCue(at: self.currentTime)
                 }
             } catch {
-                await MainActor.run {
-                    self.showToast("Failed to load captions")
-                }
+                await MainActor.run { self.showToast("Failed to load captions") }
             }
         }
     }
@@ -416,7 +573,7 @@ public final class PlaybackManager: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - SponsorBlock Enforcement
+    // MARK: - SponsorBlock
 
     public func manualSkipSegment(_ seg: SponsorSegment) {
         let prev = currentTime
@@ -460,7 +617,7 @@ public final class PlaybackManager: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - Sleep Timer
+    // MARK: - Sleep Timer & Toast
 
     public func setSleepTimer(minutes: Int?) {
         sleepTimer?.invalidate()
@@ -471,11 +628,12 @@ public final class PlaybackManager: NSObject, ObservableObject {
             return
         }
         sleepTimerRemaining = Double(mins * 60)
-        showToast("Sleep timer set: \(mins) min")
+        showToast("Sleep timer: \(mins) min")
         sleepTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let self = self, let remaining = self.sleepTimerRemaining else { return }
             if remaining <= 1 {
-                self.player.pause()
+                if self.activeEngine == .webEmbed { self.webEmbedController.pause() }
+                else { self.player.pause() }
                 self.isPlaying = false
                 self.sleepTimer?.invalidate()
                 self.sleepTimer = nil
@@ -488,29 +646,23 @@ public final class PlaybackManager: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - Toast
-
     public func showToast(_ text: String) {
         DispatchQueue.main.async {
             self.toastMessage = text
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { [weak self] in
-                if self?.toastMessage == text {
-                    self?.toastMessage = nil
-                }
+                if self?.toastMessage == text { self?.toastMessage = nil }
             }
         }
     }
 
-    // MARK: - Observers & Lock Screen Controls
+    // MARK: - Observers & Lock Screen
 
     private func observePlayer() {
         let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] cmTime in
-            guard let self = self else { return }
+            guard let self = self, self.activeEngine != .webEmbed else { return }
             let sec = cmTime.seconds
-            if sec.isFinite && sec >= 0 {
-                self.currentTime = sec
-            }
+            if sec.isFinite && sec >= 0 { self.currentTime = sec }
             if let item = self.player.currentItem {
                 let d = item.duration.seconds
                 if d.isFinite && d > 0 { self.duration = d }
@@ -522,7 +674,6 @@ public final class PlaybackManager: NSObject, ObservableObject {
             self.isPlaying = self.player.rate > 0
             self.evaluateSponsorBlock(at: self.currentTime)
             self.updateCaptionCue(at: self.currentTime)
-
             if Date().timeIntervalSince(self.lastHistorySaveTime) > 8, self.currentTime > 3 {
                 self.saveProgressNow()
             }
@@ -536,15 +687,7 @@ public final class PlaybackManager: NSObject, ObservableObject {
             guard let self = self,
                   let endedItem = notification.object as? AVPlayerItem,
                   endedItem == self.player.currentItem else { return }
-            if self.isLooping {
-                self.seek(to: 0)
-                self.player.play()
-                self.player.rate = Float(self.playbackRate)
-            } else if AppSettings.shared.autoplayNext {
-                self.playNext()
-            } else {
-                self.isPlaying = false
-            }
+            self.handlePlaybackEnded()
         }
     }
 
@@ -558,15 +701,16 @@ public final class PlaybackManager: NSObject, ObservableObject {
         let center = MPRemoteCommandCenter.shared()
         center.playCommand.addTarget { [weak self] _ in
             guard let self = self else { return .commandFailed }
-            self.player.play()
-            self.player.rate = Float(self.playbackRate)
+            if self.activeEngine == .webEmbed { self.webEmbedController.play() }
+            else { self.player.play(); self.player.rate = Float(self.playbackRate) }
             self.isPlaying = true
             self.updateNowPlaying()
             return .success
         }
         center.pauseCommand.addTarget { [weak self] _ in
             guard let self = self else { return .commandFailed }
-            self.player.pause()
+            if self.activeEngine == .webEmbed { self.webEmbedController.pause() }
+            else { self.player.pause() }
             self.isPlaying = false
             self.updateNowPlaying()
             return .success

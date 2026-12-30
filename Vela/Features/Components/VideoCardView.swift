@@ -4,6 +4,7 @@ import UIKit
 public struct VideoCardView: View {
     public let video: VideoItem
     public var compact: Bool = false
+    public var edgeToEdge: Bool = true
     public var onSelect: () -> Void
     public var onChannelTap: ((String, String) -> Void)? = nil
 
@@ -14,33 +15,33 @@ public struct VideoCardView: View {
 
     @State private var displayTitle: String?
     @State private var displayThumbnail: URL?
+    @State private var showMoreSheet = false
 
     public init(
         video: VideoItem,
         compact: Bool = false,
+        edgeToEdge: Bool = true,
         onSelect: @escaping () -> Void,
         onChannelTap: ((String, String) -> Void)? = nil
     ) {
         self.video = video
         self.compact = compact
+        self.edgeToEdge = edgeToEdge
         self.onSelect = onSelect
         self.onChannelTap = onChannelTap
     }
 
-    private var progress: Double {
-        library.progressRatio(for: video.id)
-    }
+    private var progress: Double { library.progressRatio(for: video.id) }
 
     public var body: some View {
         Button(action: onSelect) {
-            if compact {
-                compactLayout
-            } else {
-                standardLayout
-            }
+            if compact { compactLayout } else { youtubeFeedLayout }
         }
         .buttonStyle(.plain)
         .contextMenu { contextMenuItems }
+        .confirmationDialog(displayTitle ?? video.title, isPresented: $showMoreSheet, titleVisibility: .visible) {
+            contextMenuItems
+        }
         .task(id: video.id) {
             guard settings.deArrowEnabled else { return }
             if let branding = await DeArrowService.shared.fetchBranding(for: video.id) {
@@ -52,13 +53,15 @@ public struct VideoCardView: View {
         }
     }
 
-    private var standardLayout: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private var youtubeFeedLayout: some View {
+        VStack(alignment: .leading, spacing: 11) {
             thumbnailView
-                .aspectRatio(16 / 9, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .aspectRatio(16 / 9, contentMode: .fill)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: edgeToEdge ? 0 : 12, style: .continuous))
 
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: 11) {
                 if settings.showChannelAvatars {
                     Button {
                         if !video.channelId.isEmpty {
@@ -72,42 +75,53 @@ public struct VideoCardView: View {
                     .buttonStyle(.plain)
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(displayTitle ?? video.title)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 15, weight: .medium))
                         .foregroundColor(theme.textPrimary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
 
-                    HStack(spacing: 4) {
-                        Text(metaLine)
-                            .font(.caption)
-                            .foregroundColor(theme.textSecondary)
-                            .lineLimit(1)
-                    }
+                    Text(metaLine)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(theme.textSecondary)
+                        .lineLimit(2)
                 }
-                Spacer(minLength: 0)
+
+                Spacer(minLength: 2)
+
+                Button {
+                    showMoreSheet = true
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .rotationEffect(.degrees(90))
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(theme.textSecondary)
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 2)
+            .padding(.horizontal, edgeToEdge ? 12 : 2)
         }
+        .padding(.bottom, 6)
     }
 
     private var compactLayout: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: 10) {
             thumbnailView
-                .frame(width: 154, height: 88)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(width: 158, height: 89)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(displayTitle ?? video.title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundColor(theme.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
                 if !video.channelName.isEmpty {
                     Text(video.channelName)
-                        .font(.caption.weight(.medium))
+                        .font(.system(size: 12))
                         .foregroundColor(theme.textSecondary)
                         .lineLimit(1)
                 }
@@ -115,12 +129,20 @@ public struct VideoCardView: View {
                 let stats = [video.viewCountText, video.publishedText].filter { !$0.isEmpty }.joined(separator: " • ")
                 if !stats.isEmpty {
                     Text(stats)
-                        .font(.caption2)
-                        .foregroundColor(theme.textTertiary)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(theme.textSecondary)
                         .lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
+            Button { showMoreSheet = true } label: {
+                Image(systemName: "ellipsis")
+                    .rotationEffect(.degrees(90))
+                    .font(.caption)
+                    .foregroundColor(theme.textSecondary)
+                    .padding(4)
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -132,12 +154,12 @@ public struct VideoCardView: View {
 
             if settings.showThumbnailDuration && !video.durationText.isEmpty {
                 Text(video.durationText)
-                    .font(.caption2.weight(.bold))
+                    .font(.system(size: 11.5, weight: .semibold))
                     .foregroundColor(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(video.isLive ? Color.red.opacity(0.92) : Color.black.opacity(0.78))
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(video.isLive ? Color(red: 0.90, green: 0.0, blue: 0.1) : Color.black.opacity(0.82))
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     .padding(7)
             }
 
@@ -146,7 +168,7 @@ public struct VideoCardView: View {
                     Spacer()
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
-                            Rectangle().fill(Color.white.opacity(0.25))
+                            Rectangle().fill(Color.white.opacity(0.28))
                             Rectangle()
                                 .fill(theme.accentColor)
                                 .frame(width: geo.size.width * min(progress, 1))
@@ -166,55 +188,42 @@ public struct VideoCardView: View {
 
     @ViewBuilder
     private var contextMenuItems: some View {
-        Button {
-            playback.addToQueue(video, playNext: true)
-        } label: {
-            Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+        Button { playback.addToQueue(video, playNext: true) } label: {
+            Label("Play next in queue", systemImage: "text.line.first.and.arrowtriangle.forward")
         }
-        Button {
-            playback.addToQueue(video, playNext: false)
-        } label: {
-            Label("Add to Queue", systemImage: "text.append")
+        Button { playback.addToQueue(video, playNext: false) } label: {
+            Label("Add to queue", systemImage: "text.append")
         }
         Button {
             library.toggleVideo(video, inPlaylist: LocalPlaylist.watchLaterID)
-            playback.showToast(library.isInPlaylist(LocalPlaylist.watchLaterID, videoId: video.id) ? "Saved to Watch Later" : "Removed from Watch Later")
+            playback.showToast(library.isInPlaylist(LocalPlaylist.watchLaterID, videoId: video.id) ? "Saved to Watch later" : "Removed from Watch later")
         } label: {
-            Label(
-                library.isInPlaylist(LocalPlaylist.watchLaterID, videoId: video.id) ? "Remove Watch Later" : "Save to Watch Later",
-                systemImage: "clock.fill"
-            )
+            Label(library.isInPlaylist(LocalPlaylist.watchLaterID, videoId: video.id) ? "Remove from Watch later" : "Save to Watch later", systemImage: "clock")
         }
         Button {
             library.toggleVideo(video, inPlaylist: LocalPlaylist.favoritesID)
             playback.showToast(library.isInPlaylist(LocalPlaylist.favoritesID, videoId: video.id) ? "Added to Favorites" : "Removed from Favorites")
         } label: {
-            Label(
-                library.isInPlaylist(LocalPlaylist.favoritesID, videoId: video.id) ? "Unfavorite" : "Favorite",
-                systemImage: "heart.fill"
-            )
+            Label(library.isInPlaylist(LocalPlaylist.favoritesID, videoId: video.id) ? "Remove Favorite" : "Add to Favorites", systemImage: "heart")
         }
         if !video.channelId.isEmpty {
-            Button {
-                onChannelTap?(video.channelId, video.channelName)
-            } label: {
-                Label("Open Channel", systemImage: "person.crop.circle")
+            Button { onChannelTap?(video.channelId, video.channelName) } label: {
+                Label("Go to channel", systemImage: "person.crop.circle")
             }
             Button(role: .destructive) {
                 if !settings.blockedChannelIds.contains(video.channelId) {
                     settings.blockedChannelIds.append(video.channelId)
-                    playback.showToast("Hidden \(video.channelName)")
+                    playback.showToast("Channel hidden")
                 }
             } label: {
-                Label("Hide Channel", systemImage: "eye.slash")
+                Label("Don't recommend channel", systemImage: "eye.slash")
             }
         }
         Button {
-            let link = "https://youtu.be/\(video.id)"
-            UIPasteboard.general.string = link
-            playback.showToast("Copied clean link")
+            UIPasteboard.general.string = "https://youtu.be/\(video.id)"
+            playback.showToast("Link copied")
         } label: {
-            Label("Copy Clean Link", systemImage: "link")
+            Label("Share / Copy link", systemImage: "square.and.arrow.up")
         }
     }
 }

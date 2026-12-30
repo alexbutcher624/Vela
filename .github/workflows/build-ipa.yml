@@ -105,15 +105,14 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.0' }}
-          name: "Vela ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.0' }}"
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v2.0.0' }}
+          name: "Vela ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v2.0.0' }}"
           body: |
-            ### Vela — Native SwiftUI iOS YouTube Client (iOS 16+, iPhone & iPad)
+            ### Vela v2.0.0 — Major Playback & YouTube-Authentic UI Overhaul
 
-            - **Vela-unsigned.ipa**: Ready to sign & install with **AltStore**, **SideStore**, **LiveContainer**, **eSign**, or **Xcode**.
-            - **Vela-source.zip**: Complete Xcode project (`Vela.xcodeproj` + `project.yml`) and full Swift source code.
-
-            See the [README](https://github.com/${{ github.repository }}#sideloading-guide) for full installation instructions.
+            - **Guaranteed Playback Engine**: Fixed InnerTube client headers, added `visitorData` priming, per-client `User-Agent` matching, HTTP 200 stream probing, and a seamless **Ad-Free Web Embed Player** fallback with JS bridge for SponsorBlock, speed, seek, mute, loop, chapters, and history.
+            - **Authentic YouTube UI**: Edge-to-edge 16:9 thumbnails, horizontal category chips (`All`, `Music`, `Live`, `Gaming`, `Tech`, `Podcasts`, `News`, `Movies`, `Sports`, `Science`, `Comedy`), docked mini player, 4-tab layout (**Home / Shorts / Subs / You**), YouTube-style Watch page with segmented **Like | Dislike (RYD)** pill, inline **Comments Preview**, **...more** description sheet, and **live auto-playing vertical Shorts**.
+            - **Power Features**: Hold-for-2× speed, `YouMute`, **Stats for Nerds**, `YTShortsProgress`, **Debug Logs Viewer**, custom SponsorBlock server, **Clean Cache**, Offline Downloads, and Gemini AI Summary.
           files: |
             build/Vela-unsigned.ipa
             build/Vela-source.zip

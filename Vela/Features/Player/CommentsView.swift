@@ -4,6 +4,7 @@ public struct CommentsView: View {
     public let initialContinuation: String?
     @Environment(\.velaTheme) private var theme
     @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var playback: PlaybackManager
 
     @State private var comments: [CommentItem] = []
     @State private var continuation: String?
@@ -34,8 +35,9 @@ public struct CommentsView: View {
                     } label: {
                         HStack {
                             if isLoading { ProgressView().scaleEffect(0.85) }
-                            Text("Load More Comments")
+                            Text("Load more comments")
                                 .font(.subheadline.weight(.semibold))
+                                .foregroundColor(theme.textPrimary)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
@@ -47,9 +49,11 @@ public struct CommentsView: View {
             }
         }
         .task(id: initialContinuation) {
+            if comments.isEmpty && !playback.cachedComments.isEmpty {
+                comments = playback.cachedComments
+            }
             guard let token = initialContinuation, token != loadedToken else { return }
             loadedToken = token
-            comments = []
             continuation = token
             await loadMore()
         }

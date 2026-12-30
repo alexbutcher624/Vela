@@ -1,10 +1,10 @@
 import SwiftUI
+import UIKit
 
 public struct SettingsView: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var cache: CacheManager
     @EnvironmentObject private var auth: GoogleAuthService
-    @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var playback: PlaybackManager
     @Environment(\.velaTheme) private var theme
 
@@ -16,13 +16,29 @@ public struct SettingsView: View {
 
     public var body: some View {
         Form {
-            // MARK: Storage & Clean Cache (Top Priority!)
+            // MARK: Playback Engine & Diagnostics (NEW!)
             Section {
+                Picker("Playback Engine", selection: $settings.playbackEngineMode) {
+                    ForEach(PlaybackEngineMode.allCases) { Text($0.rawValue).tag($0) }
+                }
+                NavigationLink {
+                    DebugLogView()
+                } label: {
+                    Label("Debug & Playback Logs", systemImage: "terminal")
+                }
+            } header: {
+                Text("Engine & Reliability")
+            } footer: {
+                Text("Auto tries native AVPlayer first (1080p/4K, PiP, Background Audio) and seamlessly falls back to the Ad-Free Web Player if YouTube restricts a direct stream.")
+            }
+
+            // MARK: Storage & Clean Cache
+            Section("Storage & Clean Cache") {
                 NavigationLink {
                     CacheManagerView()
                 } label: {
                     HStack {
-                        Label("Storage & Clean Cache", systemImage: "sparkles")
+                        Label("Clean Cache & Storage", systemImage: "sparkles")
                             .foregroundColor(theme.accentColor)
                             .font(.body.weight(.semibold))
                         Spacer()
@@ -32,12 +48,10 @@ public struct SettingsView: View {
                     }
                 }
                 Toggle("Auto-Clean Cache on Launch", isOn: $settings.autoCleanCacheOnLaunch)
-            } header: {
-                Text("Storage")
             }
 
             // MARK: Appearance & Themes
-            Section("Appearance & Interface") {
+            Section("Appearance & Theme") {
                 Picker("Theme Mode", selection: $settings.themeMode) {
                     ForEach(ThemeMode.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -53,10 +67,11 @@ public struct SettingsView: View {
                 Toggle("Compact Feed Cards", isOn: $settings.compactFeedCards)
                 Toggle("Show Channel Avatars", isOn: $settings.showChannelAvatars)
                 Toggle("Show Duration Badges", isOn: $settings.showThumbnailDuration)
+                Toggle("Show AirPlay Cast Button", isOn: $settings.showCastButton)
             }
 
-            // MARK: Playback & Quality
-            Section("Playback") {
+            // MARK: Player & RVX Gestures
+            Section("Player & Gestures (RVX / YTLite)") {
                 Picker("Default Quality (Wi-Fi)", selection: $settings.wifiQuality) {
                     ForEach(QualityPreset.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -64,7 +79,7 @@ public struct SettingsView: View {
                     ForEach(QualityPreset.allCases) { Text($0.rawValue).tag($0) }
                 }
                 Picker("Default Speed", selection: $settings.defaultPlaybackSpeed) {
-                    ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0], id: \.self) { sp in
+                    ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0], id: \.self) { sp in
                         Text(String(format: "%.2gx", sp)).tag(sp)
                     }
                 }
@@ -74,20 +89,44 @@ public struct SettingsView: View {
                     Text("15 sec").tag(15.0)
                     Text("30 sec").tag(30.0)
                 }
+                Toggle("Hold Video for 2× Speed", isOn: $settings.holdFor2xSpeed)
+                Toggle("Swipe Volume & Brightness", isOn: $settings.gestureControlsEnabled)
                 Toggle("Background Audio Playback", isOn: $settings.backgroundPlaybackEnabled)
                 Toggle("Auto Picture-in-Picture", isOn: $settings.autoPiPOnBackground)
                 Toggle("Autoplay Next Video", isOn: $settings.autoplayNext)
                 Toggle("Loop by Default", isOn: $settings.autoRepeat)
                 Toggle("Audio-Only by Default", isOn: $settings.defaultAudioOnly)
-                Toggle("Swipe Volume & Brightness", isOn: $settings.gestureControlsEnabled)
                 Toggle("Remember Watch Position", isOn: $settings.rememberPlaybackPosition)
                 Toggle("Zoom to Fill by Default", isOn: $settings.zoomToFillDefault)
+                Toggle("Stats for Nerds Overlay", isOn: $settings.showStatsForNerds)
             }
 
-            // MARK: Captions
+            // MARK: Shorts & UI Hiding
+            Section("Shorts & UI Filtering") {
+                Toggle("Hide Shorts Tab Completely", isOn: $settings.hideShorts)
+                Toggle("Hide Shorts Shelf on Home", isOn: $settings.hideShortsShelf)
+                Toggle("Show Progress Bar in Shorts", isOn: $settings.showShortsProgressBar)
+                Toggle("Hide Comments Section", isOn: $settings.hideComments)
+                Toggle("Hide Related Videos", isOn: $settings.hideRelatedVideos)
+
+                HStack {
+                    TextField("Block keyword…", text: $newKeyword)
+                    Button("Add") {
+                        let k = newKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !k.isEmpty && !settings.blockedKeywords.contains(k) {
+                            settings.blockedKeywords.append(k)
+                        }
+                        newKeyword = ""
+                    }
+                }
+                ForEach(settings.blockedKeywords, id: \.self) { Text($0) }
+                    .onDelete { settings.blockedKeywords.remove(atOffsets: $0) }
+            }
+
+            // MARK: Captions & Downloads
             Section("Captions & Downloads") {
                 Toggle("Auto-Enable Captions", isOn: $settings.autoEnableCaptions)
-                TextField("Preferred Language Code (e.g. en)", text: $settings.preferredCaptionLanguage)
+                TextField("Preferred Language Code (en, hi, ja…)", text: $settings.preferredCaptionLanguage)
                     .textInputAutocapitalization(.never)
                 Slider(value: $settings.captionFontSize, in: 12...26, step: 1) {
                     Text("Caption Size")
@@ -100,10 +139,13 @@ public struct SettingsView: View {
             }
 
             // MARK: SponsorBlock
-            Section {
+            Section("SponsorBlock") {
                 Toggle("Enable SponsorBlock", isOn: $settings.sponsorBlockEnabled)
                 if settings.sponsorBlockEnabled {
                     Toggle("Show Skip Toast & Undo", isOn: $settings.sponsorBlockShowToast)
+                    TextField("Custom Server URL", text: $settings.sponsorBlockServerURL)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
                     ForEach(SponsorCategory.allCases) { cat in
                         Picker(selection: Binding(
                             get: { settings.action(for: cat) },
@@ -124,12 +166,10 @@ public struct SettingsView: View {
                             .foregroundColor(.secondary)
                     }
                 }
-            } header: {
-                Text("SponsorBlock")
             }
 
             // MARK: Enhancements & AI
-            Section("Enhancements & AI") {
+            Section("Enhancements & Gemini AI") {
                 Toggle("Return YouTube Dislike", isOn: $settings.returnDislikeEnabled)
                 Toggle("DeArrow Anti-Clickbait Titles", isOn: $settings.deArrowEnabled)
                 if settings.deArrowEnabled {
@@ -137,7 +177,6 @@ public struct SettingsView: View {
                 }
                 Toggle("Sanitize Share Links", isOn: $settings.sanitizeShareLinks)
                 Toggle("Detect YouTube Links in Clipboard", isOn: $settings.detectClipboardLinks)
-
                 Button {
                     geminiKeyDraft = settings.geminiAPIKey
                     showGeminiSheet = true
@@ -145,46 +184,20 @@ public struct SettingsView: View {
                     HStack {
                         Label("Gemini API Key (AI Summary)", systemImage: "sparkles")
                         Spacer()
-                        Text(settings.geminiAPIKey.isEmpty ? "Not Set" : "Configured")
-                            .foregroundColor(.secondary)
+                        Text(settings.geminiAPIKey.isEmpty ? "Not Set" : "Configured").foregroundColor(.secondary)
                     }
                 }
             }
 
-            // MARK: Feed & UI Filters
-            Section("Filters & UI Hiding") {
-                Toggle("Hide Shorts Completely", isOn: $settings.hideShorts)
-                Toggle("Hide Comments Section", isOn: $settings.hideComments)
-                Toggle("Hide Related Videos", isOn: $settings.hideRelatedVideos)
-
-                HStack {
-                    TextField("Block keyword…", text: $newKeyword)
-                    Button("Add") {
-                        let k = newKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !k.isEmpty && !settings.blockedKeywords.contains(k) {
-                            settings.blockedKeywords.append(k)
-                        }
-                        newKeyword = ""
-                    }
-                }
-                ForEach(settings.blockedKeywords, id: \.self) { kw in
-                    Text(kw)
-                }
-                .onDelete { offsets in
-                    settings.blockedKeywords.remove(atOffsets: offsets)
-                }
-            }
-
-            // MARK: Region, Fallback & Optional Account
-            Section("Region, Fallback & Account") {
+            // MARK: Region, Fallback & Account
+            Section("Region, Fallback & Optional Account") {
                 TextField("Content Language (en, es, hi, ja…)", text: $settings.contentLanguage)
                     .textInputAutocapitalization(.never)
                 TextField("Region Code (US, IN, GB…)", text: $settings.contentRegion)
                     .textInputAutocapitalization(.characters)
-                TextField("Optional Invidious Fallback URL", text: $settings.fallbackInstanceURL)
+                TextField("Optional Invidious Instance URL", text: $settings.fallbackInstanceURL)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
-
                 Button {
                     cookieDraft = settings.youtubeCookieHeader
                     showCookieSheet = true
@@ -192,11 +205,9 @@ public struct SettingsView: View {
                     HStack {
                         Label("Optional Google Session Cookie", systemImage: "person.crop.circle.badge.checkmark")
                         Spacer()
-                        Text(auth.isSignedIn ? "Connected" : "Anonymous")
-                            .foregroundColor(.secondary)
+                        Text(auth.isSignedIn ? "Connected" : "Anonymous").foregroundColor(.secondary)
                     }
                 }
-
                 if auth.isSignedIn {
                     Button("Sign Out (Remove Cookie)", role: .destructive) {
                         auth.signOut()
@@ -205,19 +216,9 @@ public struct SettingsView: View {
                 }
             }
 
-            // MARK: About
             Section("About Vela") {
-                HStack {
-                    Text("Version")
-                    Spacer()
-                    Text("1.0.0 (Build 1)").foregroundColor(.secondary)
-                }
-                HStack {
-                    Text("Engine")
-                    Spacer()
-                    Text("Native SwiftUI + InnerTube + AVPlayer").font(.caption).foregroundColor(.secondary)
-                }
-                Text("Vela is an independent, local-first, privacy-focused iOS video player. No tracking, zero ads, no account required.")
+                HStack { Text("Version"); Spacer(); Text("2.0.0").foregroundColor(.secondary) }
+                Text("Independent, ad-free, local-first YouTube client built with native SwiftUI, InnerTube multi-client probing, and a seamless Ad-Free Web Embed fallback.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
@@ -227,7 +228,7 @@ public struct SettingsView: View {
         .sheet(isPresented: $showGeminiSheet) {
             NavigationStack {
                 Form {
-                    Section(footer: Text("Stored securely in iOS Keychain. Used only when you tap AI Summary inside a video.")) {
+                    Section(footer: Text("Stored securely in iOS Keychain.")) {
                         SecureField("AIza…", text: $geminiKeyDraft)
                         TextField("Model (default: gemini-2.0-flash)", text: $settings.geminiModel)
                             .textInputAutocapitalization(.never)
@@ -251,7 +252,7 @@ public struct SettingsView: View {
         .sheet(isPresented: $showCookieSheet) {
             NavigationStack {
                 Form {
-                    Section(footer: Text("100% optional. Stored locally in iOS Keychain only to personalize requests. Vela works completely anonymously without it.")) {
+                    Section(footer: Text("100% optional. Stored locally in iOS Keychain for personalized Home feeds.")) {
                         TextField("Paste Cookie header…", text: $cookieDraft, axis: .vertical)
                             .lineLimit(3...6)
                             .textInputAutocapitalization(.never)

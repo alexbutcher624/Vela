@@ -4,7 +4,7 @@ import UIKit
 
 public enum ThemeMode: String, CaseIterable, Identifiable, Codable {
     case system = "System"
-    case dark = "Dark"
+    case dark = "Dark (YouTube)"
     case amoled = "AMOLED Black"
     case light = "Light"
 
@@ -20,6 +20,7 @@ public enum ThemeMode: String, CaseIterable, Identifiable, Codable {
 }
 
 public enum AccentTheme: String, CaseIterable, Identifiable, Codable {
+    case youtubeRed = "YouTube Red"
     case coral = "Vela Coral"
     case amethyst = "Prism Violet"
     case sapphire = "Electric Blue"
@@ -31,6 +32,7 @@ public enum AccentTheme: String, CaseIterable, Identifiable, Codable {
 
     public var color: Color {
         switch self {
+        case .youtubeRed: return Color(red: 1.00, green: 0.00, blue: 0.20)
         case .coral: return Color(red: 1.00, green: 0.37, blue: 0.36)
         case .amethyst: return Color(red: 0.69, green: 0.36, blue: 1.00)
         case .sapphire: return Color(red: 0.25, green: 0.56, blue: 1.00)
@@ -42,6 +44,7 @@ public enum AccentTheme: String, CaseIterable, Identifiable, Codable {
 
     public var secondaryColor: Color {
         switch self {
+        case .youtubeRed: return Color(red: 0.90, green: 0.05, blue: 0.30)
         case .coral: return Color(red: 0.88, green: 0.25, blue: 0.98)
         case .amethyst: return Color(red: 0.31, green: 0.55, blue: 1.00)
         case .sapphire: return Color(red: 0.24, green: 0.85, blue: 0.96)
@@ -54,6 +57,16 @@ public enum AccentTheme: String, CaseIterable, Identifiable, Codable {
     public var gradient: LinearGradient {
         LinearGradient(colors: [color, secondaryColor], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
+}
+
+public enum PlaybackEngineMode: String, CaseIterable, Identifiable, Codable {
+    case auto = "Auto (AVPlayer → Web)"
+    case ios = "Prefer iOS Client"
+    case androidVR = "Prefer Android VR"
+    case visionOS = "Prefer visionOS"
+    case webEmbedOnly = "Ad-Free Web Player"
+
+    public var id: String { rawValue }
 }
 
 public enum QualityPreset: String, CaseIterable, Identifiable, Codable {
@@ -82,184 +95,85 @@ public enum QualityPreset: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-public enum AppIconChoice: String, CaseIterable, Identifiable {
-    case dark = "Obsidian Glass"
-    case light = "Pearl Glass"
-
-    public var id: String { rawValue }
-
-    public var iconName: String? {
-        switch self {
-        case .dark: return nil
-        case .light: return "AppIconLight"
-        }
-    }
-}
-
 public final class AppSettings: ObservableObject {
     public static let shared = AppSettings()
     private let defaults = UserDefaults.standard
 
     // MARK: Appearance
-    @Published public var themeMode: ThemeMode {
-        didSet { defaults.set(themeMode.rawValue, forKey: Keys.themeMode) }
-    }
-    @Published public var accentTheme: AccentTheme {
-        didSet { defaults.set(accentTheme.rawValue, forKey: Keys.accentTheme) }
-    }
+    @Published public var themeMode: ThemeMode { didSet { defaults.set(themeMode.rawValue, forKey: Keys.themeMode) } }
+    @Published public var accentTheme: AccentTheme { didSet { defaults.set(accentTheme.rawValue, forKey: Keys.accentTheme) } }
     @Published public var useLightAppIcon: Bool {
         didSet {
             defaults.set(useLightAppIcon, forKey: Keys.useLightAppIcon)
             applyAppIcon()
         }
     }
-    @Published public var compactFeedCards: Bool {
-        didSet { defaults.set(compactFeedCards, forKey: Keys.compactFeedCards) }
-    }
-    @Published public var showThumbnailDuration: Bool {
-        didSet { defaults.set(showThumbnailDuration, forKey: Keys.showThumbnailDuration) }
-    }
-    @Published public var hideShorts: Bool {
-        didSet { defaults.set(hideShorts, forKey: Keys.hideShorts) }
-    }
-    @Published public var hideComments: Bool {
-        didSet { defaults.set(hideComments, forKey: Keys.hideComments) }
-    }
-    @Published public var hideRelatedVideos: Bool {
-        didSet { defaults.set(hideRelatedVideos, forKey: Keys.hideRelatedVideos) }
-    }
-    @Published public var showChannelAvatars: Bool {
-        didSet { defaults.set(showChannelAvatars, forKey: Keys.showChannelAvatars) }
-    }
+    @Published public var compactFeedCards: Bool { didSet { defaults.set(compactFeedCards, forKey: Keys.compactFeedCards) } }
+    @Published public var showThumbnailDuration: Bool { didSet { defaults.set(showThumbnailDuration, forKey: Keys.showThumbnailDuration) } }
+    @Published public var hideShorts: Bool { didSet { defaults.set(hideShorts, forKey: Keys.hideShorts) } }
+    @Published public var hideShortsShelf: Bool { didSet { defaults.set(hideShortsShelf, forKey: Keys.hideShortsShelf) } }
+    @Published public var hideComments: Bool { didSet { defaults.set(hideComments, forKey: Keys.hideComments) } }
+    @Published public var hideRelatedVideos: Bool { didSet { defaults.set(hideRelatedVideos, forKey: Keys.hideRelatedVideos) } }
+    @Published public var showChannelAvatars: Bool { didSet { defaults.set(showChannelAvatars, forKey: Keys.showChannelAvatars) } }
+    @Published public var showCastButton: Bool { didSet { defaults.set(showCastButton, forKey: Keys.showCastButton) } }
 
-    // MARK: Playback
-    @Published public var wifiQuality: QualityPreset {
-        didSet { defaults.set(wifiQuality.rawValue, forKey: Keys.wifiQuality) }
-    }
-    @Published public var cellularQuality: QualityPreset {
-        didSet { defaults.set(cellularQuality.rawValue, forKey: Keys.cellularQuality) }
-    }
-    @Published public var defaultPlaybackSpeed: Double {
-        didSet { defaults.set(defaultPlaybackSpeed, forKey: Keys.defaultPlaybackSpeed) }
-    }
-    @Published public var backgroundPlaybackEnabled: Bool {
-        didSet { defaults.set(backgroundPlaybackEnabled, forKey: Keys.backgroundPlayback) }
-    }
-    @Published public var autoPiPOnBackground: Bool {
-        didSet { defaults.set(autoPiPOnBackground, forKey: Keys.autoPiP) }
-    }
-    @Published public var autoplayNext: Bool {
-        didSet { defaults.set(autoplayNext, forKey: Keys.autoplayNext) }
-    }
-    @Published public var autoRepeat: Bool {
-        didSet { defaults.set(autoRepeat, forKey: Keys.autoRepeat) }
-    }
-    @Published public var doubleTapSeekSeconds: Double {
-        didSet { defaults.set(doubleTapSeekSeconds, forKey: Keys.doubleTapSeek) }
-    }
-    @Published public var gestureControlsEnabled: Bool {
-        didSet { defaults.set(gestureControlsEnabled, forKey: Keys.gestureControls) }
-    }
-    @Published public var rememberPlaybackPosition: Bool {
-        didSet { defaults.set(rememberPlaybackPosition, forKey: Keys.rememberPosition) }
-    }
-    @Published public var defaultAudioOnly: Bool {
-        didSet { defaults.set(defaultAudioOnly, forKey: Keys.defaultAudioOnly) }
-    }
-    @Published public var preferredCaptionLanguage: String {
-        didSet { defaults.set(preferredCaptionLanguage, forKey: Keys.captionLang) }
-    }
-    @Published public var autoEnableCaptions: Bool {
-        didSet { defaults.set(autoEnableCaptions, forKey: Keys.autoCaptions) }
-    }
-    @Published public var captionFontSize: Double {
-        didSet { defaults.set(captionFontSize, forKey: Keys.captionSize) }
-    }
-    @Published public var startInFullscreen: Bool {
-        didSet { defaults.set(startInFullscreen, forKey: Keys.startFullscreen) }
-    }
-    @Published public var zoomToFillDefault: Bool {
-        didSet { defaults.set(zoomToFillDefault, forKey: Keys.zoomToFill) }
-    }
+    // MARK: Playback & Engine
+    @Published public var playbackEngineMode: PlaybackEngineMode { didSet { defaults.set(playbackEngineMode.rawValue, forKey: Keys.engineMode) } }
+    @Published public var wifiQuality: QualityPreset { didSet { defaults.set(wifiQuality.rawValue, forKey: Keys.wifiQuality) } }
+    @Published public var cellularQuality: QualityPreset { didSet { defaults.set(cellularQuality.rawValue, forKey: Keys.cellularQuality) } }
+    @Published public var defaultPlaybackSpeed: Double { didSet { defaults.set(defaultPlaybackSpeed, forKey: Keys.defaultPlaybackSpeed) } }
+    @Published public var backgroundPlaybackEnabled: Bool { didSet { defaults.set(backgroundPlaybackEnabled, forKey: Keys.backgroundPlayback) } }
+    @Published public var autoPiPOnBackground: Bool { didSet { defaults.set(autoPiPOnBackground, forKey: Keys.autoPiP) } }
+    @Published public var autoplayNext: Bool { didSet { defaults.set(autoplayNext, forKey: Keys.autoplayNext) } }
+    @Published public var autoRepeat: Bool { didSet { defaults.set(autoRepeat, forKey: Keys.autoRepeat) } }
+    @Published public var doubleTapSeekSeconds: Double { didSet { defaults.set(doubleTapSeekSeconds, forKey: Keys.doubleTapSeek) } }
+    @Published public var gestureControlsEnabled: Bool { didSet { defaults.set(gestureControlsEnabled, forKey: Keys.gestureControls) } }
+    @Published public var holdFor2xSpeed: Bool { didSet { defaults.set(holdFor2xSpeed, forKey: Keys.holdFor2x) } }
+    @Published public var showStatsForNerds: Bool { didSet { defaults.set(showStatsForNerds, forKey: Keys.statsForNerds) } }
+    @Published public var showShortsProgressBar: Bool { didSet { defaults.set(showShortsProgressBar, forKey: Keys.shortsProgress) } }
+    @Published public var rememberPlaybackPosition: Bool { didSet { defaults.set(rememberPlaybackPosition, forKey: Keys.rememberPosition) } }
+    @Published public var defaultAudioOnly: Bool { didSet { defaults.set(defaultAudioOnly, forKey: Keys.defaultAudioOnly) } }
+    @Published public var preferredCaptionLanguage: String { didSet { defaults.set(preferredCaptionLanguage, forKey: Keys.captionLang) } }
+    @Published public var autoEnableCaptions: Bool { didSet { defaults.set(autoEnableCaptions, forKey: Keys.autoCaptions) } }
+    @Published public var captionFontSize: Double { didSet { defaults.set(captionFontSize, forKey: Keys.captionSize) } }
+    @Published public var zoomToFillDefault: Bool { didSet { defaults.set(zoomToFillDefault, forKey: Keys.zoomToFill) } }
 
     // MARK: SponsorBlock & Enhancements
-    @Published public var sponsorBlockEnabled: Bool {
-        didSet { defaults.set(sponsorBlockEnabled, forKey: Keys.sbEnabled) }
-    }
-    @Published public var sponsorActions: [String: String] {
-        didSet { defaults.set(sponsorActions, forKey: Keys.sbActions) }
-    }
-    @Published public var sponsorBlockShowToast: Bool {
-        didSet { defaults.set(sponsorBlockShowToast, forKey: Keys.sbToast) }
-    }
-    @Published public var sponsorTimeSavedSeconds: Double {
-        didSet { defaults.set(sponsorTimeSavedSeconds, forKey: Keys.sbSaved) }
-    }
-    @Published public var sponsorSkippedCount: Int {
-        didSet { defaults.set(sponsorSkippedCount, forKey: Keys.sbCount) }
-    }
-    @Published public var returnDislikeEnabled: Bool {
-        didSet { defaults.set(returnDislikeEnabled, forKey: Keys.rydEnabled) }
-    }
-    @Published public var deArrowEnabled: Bool {
-        didSet { defaults.set(deArrowEnabled, forKey: Keys.deArrowEnabled) }
-    }
-    @Published public var deArrowReplaceThumbnails: Bool {
-        didSet { defaults.set(deArrowReplaceThumbnails, forKey: Keys.deArrowThumbs) }
-    }
-    @Published public var sanitizeShareLinks: Bool {
-        didSet { defaults.set(sanitizeShareLinks, forKey: Keys.sanitizeShare) }
-    }
-    @Published public var detectClipboardLinks: Bool {
-        didSet { defaults.set(detectClipboardLinks, forKey: Keys.detectClipboard) }
-    }
+    @Published public var sponsorBlockEnabled: Bool { didSet { defaults.set(sponsorBlockEnabled, forKey: Keys.sbEnabled) } }
+    @Published public var sponsorBlockServerURL: String { didSet { defaults.set(sponsorBlockServerURL, forKey: Keys.sbServer) } }
+    @Published public var sponsorActions: [String: String] { didSet { defaults.set(sponsorActions, forKey: Keys.sbActions) } }
+    @Published public var sponsorBlockShowToast: Bool { didSet { defaults.set(sponsorBlockShowToast, forKey: Keys.sbToast) } }
+    @Published public var sponsorTimeSavedSeconds: Double { didSet { defaults.set(sponsorTimeSavedSeconds, forKey: Keys.sbSaved) } }
+    @Published public var sponsorSkippedCount: Int { didSet { defaults.set(sponsorSkippedCount, forKey: Keys.sbCount) } }
+    @Published public var returnDislikeEnabled: Bool { didSet { defaults.set(returnDislikeEnabled, forKey: Keys.rydEnabled) } }
+    @Published public var deArrowEnabled: Bool { didSet { defaults.set(deArrowEnabled, forKey: Keys.deArrowEnabled) } }
+    @Published public var deArrowReplaceThumbnails: Bool { didSet { defaults.set(deArrowReplaceThumbnails, forKey: Keys.deArrowThumbs) } }
+    @Published public var sanitizeShareLinks: Bool { didSet { defaults.set(sanitizeShareLinks, forKey: Keys.sanitizeShare) } }
+    @Published public var detectClipboardLinks: Bool { didSet { defaults.set(detectClipboardLinks, forKey: Keys.detectClipboard) } }
 
-    // MARK: Content / Region / Fallback
-    @Published public var contentLanguage: String {
-        didSet { defaults.set(contentLanguage, forKey: Keys.contentLang) }
-    }
-    @Published public var contentRegion: String {
-        didSet { defaults.set(contentRegion, forKey: Keys.contentRegion) }
-    }
-    @Published public var fallbackInstanceURL: String {
-        didSet { defaults.set(fallbackInstanceURL, forKey: Keys.fallbackURL) }
-    }
-    @Published public var geminiModel: String {
-        didSet { defaults.set(geminiModel, forKey: Keys.geminiModel) }
-    }
+    // MARK: Region / Fallback / AI
+    @Published public var contentLanguage: String { didSet { defaults.set(contentLanguage, forKey: Keys.contentLang) } }
+    @Published public var contentRegion: String { didSet { defaults.set(contentRegion, forKey: Keys.contentRegion) } }
+    @Published public var fallbackInstanceURL: String { didSet { defaults.set(fallbackInstanceURL, forKey: Keys.fallbackURL) } }
+    @Published public var geminiModel: String { didSet { defaults.set(geminiModel, forKey: Keys.geminiModel) } }
 
-    // MARK: Storage & Cache
-    @Published public var maxCacheSizeMB: Int {
-        didSet { defaults.set(maxCacheSizeMB, forKey: Keys.maxCacheMB) }
-    }
-    @Published public var autoCleanCacheOnLaunch: Bool {
-        didSet { defaults.set(autoCleanCacheOnLaunch, forKey: Keys.autoCleanLaunch) }
-    }
-    @Published public var defaultDownloadQuality: QualityPreset {
-        didSet { defaults.set(defaultDownloadQuality.rawValue, forKey: Keys.downloadQuality) }
-    }
-    @Published public var downloadCaptionsByDefault: Bool {
-        didSet { defaults.set(downloadCaptionsByDefault, forKey: Keys.downloadCaptions) }
-    }
+    // MARK: Storage & Downloads
+    @Published public var maxCacheSizeMB: Int { didSet { defaults.set(maxCacheSizeMB, forKey: Keys.maxCacheMB) } }
+    @Published public var autoCleanCacheOnLaunch: Bool { didSet { defaults.set(autoCleanCacheOnLaunch, forKey: Keys.autoCleanLaunch) } }
+    @Published public var defaultDownloadQuality: QualityPreset { didSet { defaults.set(defaultDownloadQuality.rawValue, forKey: Keys.downloadQuality) } }
+    @Published public var downloadCaptionsByDefault: Bool { didSet { defaults.set(downloadCaptionsByDefault, forKey: Keys.downloadCaptions) } }
 
     // MARK: Filters
-    @Published public var blockedKeywords: [String] {
-        didSet { defaults.set(blockedKeywords, forKey: Keys.blockedKeywords) }
-    }
-    @Published public var blockedChannelIds: [String] {
-        didSet { defaults.set(blockedChannelIds, forKey: Keys.blockedChannels) }
-    }
+    @Published public var blockedKeywords: [String] { didSet { defaults.set(blockedKeywords, forKey: Keys.blockedKeywords) } }
+    @Published public var blockedChannelIds: [String] { didSet { defaults.set(blockedChannelIds, forKey: Keys.blockedChannels) } }
 
-    // MARK: Keychain-backed secrets
     public var geminiAPIKey: String {
         get { KeychainHelper.read(key: "vela.gemini.apikey") ?? "" }
         set {
             objectWillChange.send()
-            if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                KeychainHelper.delete(key: "vela.gemini.apikey")
-            } else {
-                KeychainHelper.save(key: "vela.gemini.apikey", value: newValue.trimmingCharacters(in: .whitespacesAndNewlines))
-            }
+            let clean = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if clean.isEmpty { KeychainHelper.delete(key: "vela.gemini.apikey") }
+            else { KeychainHelper.save(key: "vela.gemini.apikey", value: clean) }
         }
     }
 
@@ -267,25 +181,26 @@ public final class AppSettings: ObservableObject {
         get { KeychainHelper.read(key: "vela.youtube.cookie") ?? "" }
         set {
             objectWillChange.send()
-            if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                KeychainHelper.delete(key: "vela.youtube.cookie")
-            } else {
-                KeychainHelper.save(key: "vela.youtube.cookie", value: newValue.trimmingCharacters(in: .whitespacesAndNewlines))
-            }
+            let clean = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if clean.isEmpty { KeychainHelper.delete(key: "vela.youtube.cookie") }
+            else { KeychainHelper.save(key: "vela.youtube.cookie", value: clean) }
         }
     }
 
     private init() {
-        self.themeMode = ThemeMode(rawValue: defaults.string(forKey: Keys.themeMode) ?? "") ?? .amoled
-        self.accentTheme = AccentTheme(rawValue: defaults.string(forKey: Keys.accentTheme) ?? "") ?? .coral
+        self.themeMode = ThemeMode(rawValue: defaults.string(forKey: Keys.themeMode) ?? "") ?? .dark
+        self.accentTheme = AccentTheme(rawValue: defaults.string(forKey: Keys.accentTheme) ?? "") ?? .youtubeRed
         self.useLightAppIcon = defaults.bool(forKey: Keys.useLightAppIcon)
         self.compactFeedCards = defaults.bool(forKey: Keys.compactFeedCards)
         self.showThumbnailDuration = defaults.object(forKey: Keys.showThumbnailDuration) as? Bool ?? true
         self.hideShorts = defaults.bool(forKey: Keys.hideShorts)
+        self.hideShortsShelf = defaults.bool(forKey: Keys.hideShortsShelf)
         self.hideComments = defaults.bool(forKey: Keys.hideComments)
         self.hideRelatedVideos = defaults.bool(forKey: Keys.hideRelatedVideos)
         self.showChannelAvatars = defaults.object(forKey: Keys.showChannelAvatars) as? Bool ?? true
+        self.showCastButton = defaults.object(forKey: Keys.showCastButton) as? Bool ?? true
 
+        self.playbackEngineMode = PlaybackEngineMode(rawValue: defaults.string(forKey: Keys.engineMode) ?? "") ?? .auto
         self.wifiQuality = QualityPreset(rawValue: defaults.string(forKey: Keys.wifiQuality) ?? "") ?? .p1080
         self.cellularQuality = QualityPreset(rawValue: defaults.string(forKey: Keys.cellularQuality) ?? "") ?? .p720
         let savedSpeed = defaults.double(forKey: Keys.defaultPlaybackSpeed)
@@ -297,16 +212,19 @@ public final class AppSettings: ObservableObject {
         let savedSeek = defaults.double(forKey: Keys.doubleTapSeek)
         self.doubleTapSeekSeconds = savedSeek > 0 ? savedSeek : 10
         self.gestureControlsEnabled = defaults.object(forKey: Keys.gestureControls) as? Bool ?? true
+        self.holdFor2xSpeed = defaults.object(forKey: Keys.holdFor2x) as? Bool ?? true
+        self.showStatsForNerds = defaults.bool(forKey: Keys.statsForNerds)
+        self.showShortsProgressBar = defaults.object(forKey: Keys.shortsProgress) as? Bool ?? true
         self.rememberPlaybackPosition = defaults.object(forKey: Keys.rememberPosition) as? Bool ?? true
         self.defaultAudioOnly = defaults.bool(forKey: Keys.defaultAudioOnly)
         self.preferredCaptionLanguage = defaults.string(forKey: Keys.captionLang) ?? "en"
         self.autoEnableCaptions = defaults.bool(forKey: Keys.autoCaptions)
         let savedCapSize = defaults.double(forKey: Keys.captionSize)
         self.captionFontSize = savedCapSize > 0 ? savedCapSize : 16
-        self.startInFullscreen = defaults.bool(forKey: Keys.startFullscreen)
         self.zoomToFillDefault = defaults.bool(forKey: Keys.zoomToFill)
 
         self.sponsorBlockEnabled = defaults.object(forKey: Keys.sbEnabled) as? Bool ?? true
+        self.sponsorBlockServerURL = defaults.string(forKey: Keys.sbServer) ?? "https://sponsor.ajay.app"
         let defaultSB: [String: String] = [
             SponsorCategory.sponsor.rawValue: SponsorAction.autoSkip.rawValue,
             SponsorCategory.selfpromo.rawValue: SponsorAction.showButton.rawValue,
@@ -391,9 +309,12 @@ public final class AppSettings: ObservableObject {
         static let compactFeedCards = "vela.compactFeedCards"
         static let showThumbnailDuration = "vela.showThumbnailDuration"
         static let hideShorts = "vela.hideShorts"
+        static let hideShortsShelf = "vela.hideShortsShelf"
         static let hideComments = "vela.hideComments"
         static let hideRelatedVideos = "vela.hideRelatedVideos"
         static let showChannelAvatars = "vela.showChannelAvatars"
+        static let showCastButton = "vela.showCastButton"
+        static let engineMode = "vela.engineMode"
         static let wifiQuality = "vela.wifiQuality"
         static let cellularQuality = "vela.cellularQuality"
         static let defaultPlaybackSpeed = "vela.defaultPlaybackSpeed"
@@ -403,14 +324,17 @@ public final class AppSettings: ObservableObject {
         static let autoRepeat = "vela.autoRepeat"
         static let doubleTapSeek = "vela.doubleTapSeek"
         static let gestureControls = "vela.gestureControls"
+        static let holdFor2x = "vela.holdFor2x"
+        static let statsForNerds = "vela.statsForNerds"
+        static let shortsProgress = "vela.shortsProgress"
         static let rememberPosition = "vela.rememberPosition"
         static let defaultAudioOnly = "vela.defaultAudioOnly"
         static let captionLang = "vela.captionLang"
         static let autoCaptions = "vela.autoCaptions"
         static let captionSize = "vela.captionSize"
-        static let startFullscreen = "vela.startFullscreen"
         static let zoomToFill = "vela.zoomToFill"
         static let sbEnabled = "vela.sbEnabled"
+        static let sbServer = "vela.sbServer"
         static let sbActions = "vela.sbActions"
         static let sbToast = "vela.sbToast"
         static let sbSaved = "vela.sbSaved"

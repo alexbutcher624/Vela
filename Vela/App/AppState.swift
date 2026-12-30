@@ -4,20 +4,27 @@ import UIKit
 public enum VelaTab: String, CaseIterable, Identifiable {
     case home = "Home"
     case shorts = "Shorts"
-    case subscriptions = "Subs"
+    case subscriptions = "Subscriptions"
     case search = "Search"
-    case library = "Library"
+    case you = "You"
     case settings = "Settings"
 
     public var id: String { rawValue }
 
+    public var shortLabel: String {
+        switch self {
+        case .subscriptions: return "Subs"
+        default: return rawValue
+        }
+    }
+
     public var icon: String {
         switch self {
-        case .home: return "flame.fill"
-        case .shorts: return "bolt.fill"
-        case .subscriptions: return "rectangle.stack.fill"
+        case .home: return "house.fill"
+        case .shorts: return "play.square.stack.fill"
+        case .subscriptions: return "rectangle.stack.badge.play.fill"
         case .search: return "magnifyingglass"
-        case .library: return "books.vertical.fill"
+        case .you: return "person.crop.circle.fill"
         case .settings: return "gearshape.fill"
         }
     }
@@ -27,8 +34,7 @@ public final class AppState: ObservableObject {
     public static let shared = AppState()
 
     @Published public var selectedTab: VelaTab = .home
-    @Published public var activeChannelID: String?
-    @Published public var activePlaylistID: String?
+    @Published public var isSearchPresented: Bool = false
     @Published public var clipboardVideoPromptID: String?
 
     private var lastCheckedClipboard: String?
@@ -49,9 +55,9 @@ public final class AppState: ObservableObject {
                     return
                 }
             }
-            let hostOrPath = url.lastPathComponent
-            if hostOrPath.count == 11 {
-                PlaybackManager.shared.playVideoID(hostOrPath)
+            let last = url.lastPathComponent
+            if last.count == 11 {
+                PlaybackManager.shared.playVideoID(last)
                 return
             }
         }

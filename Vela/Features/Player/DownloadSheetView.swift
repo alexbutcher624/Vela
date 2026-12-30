@@ -19,9 +19,15 @@ public struct DownloadSheetView: View {
                 let videoFormats = detail.formats.filter { $0.isMuxed && $0.isMP4Compatible }.sorted { $0.height > $1.height }
                 Section("Video (MP4)") {
                     if videoFormats.isEmpty {
-                        Text("No direct progressive MP4 stream returned for this video. Try Audio-Only or retry later.")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Direct MP4 stream not returned for this video.")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundColor(.primary)
+                            Text("This happens when YouTube enforces PO-tokens/SABR on your IP or when using the Ad-Free Web Player. You can retry with a Google session cookie or configure an Invidious instance in Settings.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.vertical, 4)
                     } else {
                         ForEach(videoFormats) { fmt in
                             Button {
